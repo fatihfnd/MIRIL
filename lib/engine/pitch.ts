@@ -81,10 +81,10 @@ export function resampleTo16k(input: Float32Array, sr: number): Float32Array {
   return out;
 }
 
-// Beta(2,18) eşik dağılımı (ortalama 0.1) — pYIN'deki önsel
+// Beta eşik dağılımı — pYIN'deki önsel
 const THRESHOLDS = 100;
 const betaCdf: Float64Array = (() => {
-  const a = 2, b = 18;
+  const a = 2, b = 11.33; // ortalama 0.15 — nefesli/telefon mikrofonlu kayıtlara daha toleranslı
   const pdf = new Float64Array(THRESHOLDS);
   let s = 0;
   for (let i = 0; i < THRESHOLDS; i++) {
@@ -107,6 +107,8 @@ const thrCdf = (v: number) => {
 interface Candidate {
   midi: number;
   prob: number;
+  /** Çukur derinliği ağırlığı (eşiğin bu çukurun üstünde olma olasılığı) */
+  depth: number;
 }
 
 export function trackPitch(samples16k: Float32Array): PitchTrack {
@@ -210,7 +212,8 @@ export function trackPitch(samples16k: Float32Array): PitchTrack {
       probs[globalIdx] += 0.01 * thrCdf(cm[troughs[globalIdx]]);
 
       for (let k = 0; k < troughs.length; k++) {
-        if (probs[k] < 1e-4) continue;
+        const depth = 1 - thrCdf(cm[troughs[k]]);
+        if (probs[k] < 1e-4 && depth < 0.05) continue;
         const tau = troughs[k];
         // Parabolik enterpolasyon
         const y0 = cm[tau - 1], y1 = cm[tau], y2 = cm[tau + 1];
@@ -219,7 +222,7 @@ export function trackPitch(samples16k: Float32Array): PitchTrack {
         const period = tau + Math.max(-0.5, Math.min(0.5, shift));
         const midi = hzToMidi(ANALYSIS_SR / period);
         if (midi < MIDI_LO || midi > MIDI_HI) continue;
-        cands.push({ midi, prob: probs[k] });
+        cands.push({ midi, prob: probs[k], depth });
       }
     }
     candidates[f] = cands;
@@ -239,8 +242,51 @@ export function trackPitch(samples16k: Float32Array): PitchTrack {
     }
   }
 
+  reweightByRegister(candidates, rmsDb, voicedProb);
+
   const midi = viterbi(candidates, nFrames);
+  // Hata ayıklama/çizim için (test betikleri okur)
+  (globalThis as unknown as { __mirilCands?: Candidate[][] }).__mirilCands = candidates;
   return { hopSeconds: HOP / ANALYSIS_SR, midi, voicedProb, rmsDb };
+}
+
+/**
+ * Oktav hatalarına karşı: YIN "ilk çukur" kuralı, temel frekansı zayıf (telefon mikrofonu)
+ * seslerde bir oktav yukarıyı, çift periyotlu (pürüzlü) seslerde bir oktav aşağıyı seçebiliyor.
+ * 1) Kaydın ses bölgesini (register) güçlü adaylardan bul,
+ * 2) her karede kütleyi "ilk çukur" + "çukur derinliği" karışımıyla yeniden dağıt ve
+ *    bölgeden uzak adayları cezalandır, 3) yüksek enerjili karelerde sesliliği destekle.
+ */
+function reweightByRegister(candidates: Candidate[][], rmsDb: Float32Array, voicedProb: Float32Array) {
+  const best: number[] = [];
+  for (let f = 0; f < candidates.length; f++) {
+    if (voicedProb[f] < 0.5 || rmsDb[f] < -30) continue;
+    let b: Candidate | null = null;
+    for (const c of candidates[f]) if (!b || c.prob > b.prob) b = c;
+    if (b) best.push(b.midi);
+  }
+  if (best.length < 10) return;
+  best.sort((x, y) => x - y);
+  const center = best[best.length >> 1];
+  const SIGMA = 7;
+  for (let f = 0; f < candidates.length; f++) {
+    const cs = candidates[f];
+    if (!cs.length) continue;
+    let mass = voicedProb[f];
+    // Enerjisi yüksek karede (mırıldanma uygulamasında) ses neredeyse kesin sesli
+    if (rmsDb[f] > -25) mass = Math.max(mass, Math.min(0.85, 0.5 + cs.reduce((m, c) => Math.max(m, c.depth), 0) * 0.5));
+    const dsum = cs.reduce((s, c) => s + c.depth, 0) || 1;
+    const psum = cs.reduce((s, c) => s + c.prob, 0) || 1;
+    let tot = 0;
+    for (const c of cs) {
+      const mix = 0.5 * (c.prob / psum) + 0.5 * (c.depth / dsum);
+      const prior = Math.exp(-0.5 * ((c.midi - center) / SIGMA) ** 2);
+      c.prob = mix * prior;
+      tot += c.prob;
+    }
+    for (const c of cs) c.prob = tot > 0 ? (c.prob / tot) * mass : 0;
+    voicedProb[f] = tot > 0 ? mass : 0;
+  }
 }
 
 function viterbi(candidates: Candidate[][], nFrames: number): Float32Array {
@@ -257,9 +303,12 @@ function viterbi(candidates: Candidate[][], nFrames: number): Float32Array {
     tws += w;
   }
   const logTw = tw.map((w) => Math.log((w / tws) * (1 - P_SWITCH)));
-  const logSwitchToV = Math.log(P_SWITCH / N_BINS);
-  const logSwitchToU = Math.log(P_SWITCH);
-  const logStayU = Math.log(1 - P_SWITCH);
+  // Tek "sessiz" durum, sesli bir kutuda sabit kalmakla aynı geçiş maliyetini öder;
+  // aksi halde yol sessize kayar (gerçek kayıtta sesli olasılık ~0.5–0.9 iken notalar kayboluyordu).
+  const center = MAX_JUMP_BINS + 1;
+  const logStayU = Math.log((center / tws) * (1 - P_SWITCH));
+  const logSwitchToV = Math.log((center / tws) * P_SWITCH);
+  const logSwitchToU = Math.log((center / tws) * P_SWITCH);
 
   let prev = new Float64Array(S);
   let cur = new Float64Array(S);

@@ -36,8 +36,14 @@ npm run test:engine        # sentetik mırıldanma seti (N=40 için: N=40 npm ru
 
 `test/synth.ts` bilinen melodilerden gerçekçi kusurlu mırıldanma üretir (akort sapması ±45 cent + kayma, vibrato, glide, kaşıklama, zamanlama sapması, gürültü). Ölçütler: nota F (başlangıç ±70 ms + perde), transpoze-bağımsız F, başlangıç F, gam, tempo.
 
-Son ölçüm (40 kayıt): nota F 0.945, transpoze-bağımsız 0.993, başlangıç F 0.993, gam 37/40, tempo 40/40, hız ~25 ms / 1 sn ses (Node).
-Eski motor (Basic Pitch) aynı sette: bkz. README'deki tablo.
+Zor kayıtlarda telefon kusurları da var: zayıf temel frekans (oktav yukarı hatası) ve çift periyotlu pürüzlü ses (oktav aşağı hatası).
+
+Son ölçüm (40 kayıt, gama oturtma "akıllı"): nota F 0.920, transpoze-bağımsız 0.969, başlangıç F 0.994, gam 37/40, tempo 40/40.
+
+Gerçek kayıt dersleri (Android, erkek sesi, marş):
+- Tek "sessiz" HMM durumu sesli kutularla aynı geçiş maliyetini ödemeli; yoksa sesli olasılık 0.5–0.9 olan gerçek kayıtta notalar kayboluyor.
+- Telefon mikrofonunda temel frekans zayıf → YIN bir oktav yukarıyı seçiyor; kaydın ses bölgesine (register) göre aday ağırlıklandırma bunu düzeltiyor (pitch.ts → reweightByRegister).
+- Dalgalı seste kayan akort tahmini tam sayı kadar kayabiliyor (−126 cent görüldü) → ortalaması küresel tahmine geri çekiliyor.
 
 **Motor değişikliği yapan her PR bu testi çalıştırmalı ve sonucu PR açıklamasına yazmalı.** Sentetik set gerçek kaydın yerini tutmaz; gerçek kayıtlarla test seti eklemek bir sonraki adım (README → Yol haritası).
 

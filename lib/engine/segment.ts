@@ -11,7 +11,7 @@ export interface RawNote {
   velocity: number;
 }
 
-const MIN_NOTE_S = 0.07;
+const MIN_NOTE_S = 0.1;
 
 function median(a: number[]): number {
   if (!a.length) return NaN;

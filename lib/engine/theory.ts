@@ -70,6 +70,13 @@ export function tuningOffsets(notes: RawNote[], mode: 'local' | 'global' | 'none
     for (let j = Math.max(0, u.length - 5); j < u.length; j++) { s += u[j] * durs[j]; w += durs[j]; }
     ref = s / w;
   }
+  // Açılmış dizi bütünüyle tam sayı kadar kaymış olabilir (dalgalı sesle birikir): küresele geri getir
+  {
+    let s = 0, w = 0;
+    for (let i = 0; i < u.length; i++) { s += u[i] * durs[i]; w += durs[i]; }
+    const k = Math.round(s / w - global);
+    if (k) for (let i = 0; i < u.length; i++) u[i] -= k;
+  }
   return notes.map((_, i) => {
     let s = 0, w = 0;
     for (let k = Math.max(0, i - 6); k <= Math.min(notes.length - 1, i + 6); k++) {
@@ -77,6 +84,7 @@ export function tuningOffsets(notes: RawNote[], mode: 'local' | 'global' | 'none
       s += u[k] * wk;
       w += wk;
     }
+    // Kayma küresel tahminden en fazla ~60 cent uzaklaşabilir
     return s / w;
   });
 }

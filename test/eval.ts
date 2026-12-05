@@ -16,7 +16,7 @@ for (const c of cases) {
   const a = analyze(c.samples, c.sr);
   const ms = Date.now() - t0;
   sTime += ms / (c.samples.length / c.sr);
-  const s = { ...defaultSettings(a), quantize: 0 };
+  const s = { ...defaultSettings(a), quantize: 0, snap: 'smart' as const };
   const r = render(a, s);
   const est = r.notes.map((n) => ({ midi: n.midi, start: n.time + r.origin, end: n.time + n.duration + r.origin }));
   const f = noteF(c.truth, est);

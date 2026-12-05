@@ -119,6 +119,11 @@ export function makeCase(seed: number, opts: { sr?: number; hard?: boolean } = {
   // Ayrık notalar arası (legato olmayan) aynı perde tekrarında enerji çukuru zaten var
 
   const harm = [1, 0.35, 0.22, 0.12, 0.07, 0.05, 0.03];
+  // Zor kayıtlarda gerçek telefon kusurları: zayıf temel frekans (mikrofon alçak kesimi)
+  // ve çift periyot (pürüzlü/fry ses) — oktav hatalarını tetikler.
+  const weakFund = hard && r() < 0.5;
+  if (weakFund) { harm[0] = 0.2; harm[1] = 0.6; }
+  const subAmp = hard && r() < 0.4 ? 0.12 + r() * 0.1 : 0;
   const tilt = 0.7 + r() * 0.6;
   const out = new Float32Array(N);
   let phase = 0;
@@ -139,6 +144,7 @@ export function makeCase(seed: number, opts: { sr?: number; hard?: boolean } = {
         if (hz * (h + 1) > sr / 2 - 500) break;
         s += Math.pow(harm[h], tilt) * Math.sin((h + 1) * phase);
       }
+      if (subAmp) s += subAmp * Math.sin(0.5 * phase + 0.3);
       out[k] = level * amp[k] * s;
     } else if (lastF0) {
       phase += (2 * Math.PI * lastF0) / sr;

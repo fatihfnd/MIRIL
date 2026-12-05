@@ -81,10 +81,10 @@ export function analyze(
 export function defaultSettings(a: Analysis): RenderSettings {
   return {
     key: a.keys[0]?.name ?? 'C major',
-    snap: 'smart',
+    snap: 'full',
     bpm: a.tempo.bpm,
     grid: 16,
-    quantize: 0.6,
+    quantize: 1,
     tuning: 'local',
     octave: 0,
   };

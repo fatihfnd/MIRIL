@@ -7,6 +7,7 @@ interface PianoRollProps {
   notes: CleanNote[];
   currentTime: number;
   bpm: number;
+  meter?: number;
   /** Gamdaki perde sınıfları (0..11) — boşsa gölgelendirme yok */
   scaleChromas: Set<number>;
   scaleLock: boolean;
@@ -30,7 +31,7 @@ function snapToChromas(target: number, chromas: Set<number>) {
 }
 
 export function PianoRoll({
-  notes, currentTime, bpm, scaleChromas, scaleLock, contour,
+  notes, currentTime, bpm, meter = 4, scaleChromas, scaleLock, contour,
   onNotesChange, onEditStart, onPreviewNote,
 }: PianoRollProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -117,7 +118,7 @@ export function PianoRoll({
     const beat = 60 / bpm;
     for (let b = 0, t = 0; t <= totalDuration; b++, t = b * beat) {
       const x = xOf(t);
-      const bar = b % 4 === 0;
+      const bar = b % meter === 0;
       ctx.strokeStyle = bar ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -126,7 +127,7 @@ export function PianoRoll({
       if (bar) {
         ctx.fillStyle = 'rgba(255,255,255,0.35)';
         ctx.font = '9px sans-serif';
-        ctx.fillText(String(b / 4 + 1), x + 2, 9);
+        ctx.fillText(String(b / meter + 1), x + 2, 9);
       }
     }
     notes.forEach((n, i) => {
@@ -171,7 +172,7 @@ export function PianoRoll({
       ctx.stroke();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notes, currentTime, selected, scaleChromas, scaleLock, contour, bpm, width, totalDuration]);
+  }, [notes, currentTime, selected, scaleChromas, scaleLock, contour, bpm, meter, width, totalDuration]);
 
   const hit = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

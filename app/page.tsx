@@ -374,6 +374,7 @@ export default function Miril() {
               notes={notes}
               currentTime={currentTime}
               bpm={settings.bpm}
+              meter={settings.meter}
               scaleChromas={chromas}
               scaleLock={settings.snap !== 'off'}
               contour={contour}
@@ -440,7 +441,7 @@ export default function Miril() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <button
-                onClick={() => settings && shareOrDownload(exportToMidi(notes, settings.bpm), 'melodi-garageband.mid', 'GarageBand MIDI')}
+                onClick={() => settings && shareOrDownload(exportToMidi(notes, settings.bpm, settings.meter), 'melodi-garageband.mid', 'GarageBand MIDI')}
                 className="py-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm"
               >
                 GarageBand (.mid)
@@ -534,6 +535,15 @@ export default function Miril() {
                   <button onClick={() => update({ bpm: analysis.tempo.bpm })} className="py-2 rounded-lg bg-slate-800 text-sm">Algılanan</button>
                   <button onClick={() => update({ bpm: settings.bpm * 2 })} className="py-2 rounded-lg bg-slate-800 text-sm">×2 (hızlı)</button>
                 </div>
+                <h3 className="text-sm text-slate-300">Ölçü</h3>
+                <Segmented<3 | 4>
+                  value={settings.meter}
+                  options={[
+                    { v: 4, label: '4/4 (marş, pop)' },
+                    { v: 3, label: '3/4 (vals, İyi ki doğdun)' },
+                  ]}
+                  onChange={(v) => update({ meter: v })}
+                />
                 <h3 className="text-sm text-slate-300">Ritim ızgarası</h3>
                 <Segmented<4 | 8 | 16>
                   value={settings.grid}

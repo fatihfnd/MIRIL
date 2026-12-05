@@ -6,6 +6,7 @@ import {
   type KeyMatch, type SnapMode,
 } from './theory';
 import { estimateTempo, gridOrigin, type Onset } from './tempo';
+import { fitKeys, correctedPitches } from './keyfit';
 
 export type { RawNote, KeyMatch, SnapMode, PitchTrack };
 export { keyLabel, parseKey, keyName, keyChromas, ROOTS, ROOTS_TR, MODE_TR } from './theory';
@@ -40,6 +41,8 @@ export interface RenderSettings {
   tuning: 'local' | 'global' | 'none';
   /** Oktav kaydırma (-2..2) */
   octave: number;
+  /** Ölçüdeki vuruş sayısı: 4 = 4/4, 3 = 3/4 */
+  meter: 3 | 4;
 }
 
 export interface RenderResult {
@@ -59,9 +62,8 @@ export function analyze(
   const track = trackPitch(x);
   const rawNotes = segmentNotes(track);
 
-  const offs = tuningOffsets(rawNotes, 'local');
-  const midis = rawNotes.map((n, i) => Math.round(n.pitch - offs[i]));
-  const keys = detectKeys(midis, rawNotes.map((n) => n.end - n.start));
+  // Gam ve akort birlikte bulunur (amatör seste kayık aralıklara dayanıklı)
+  const keys = fitKeys(rawNotes);
 
   const onsets: Onset[] = rawNotes.map((n) => ({ t: n.start, w: n.velocity }));
   const tempo = opts.metronomeBpm
@@ -87,6 +89,7 @@ export function defaultSettings(a: Analysis): RenderSettings {
     quantize: 1,
     tuning: 'local',
     octave: 0,
+    meter: 4,
   };
 }
 
@@ -94,7 +97,7 @@ export function render(a: Analysis, s: RenderSettings): RenderResult {
   const raw = a.rawNotes;
   if (!raw.length) return { notes: [], origin: 0, tuningCents: 0 };
   const key = parseKey(s.key);
-  const offs = tuningOffsets(raw, s.tuning);
+  const corr = correctedPitches(raw, key, s.tuning);
   const onsets: Onset[] = raw.map((n) => ({ t: n.start, w: n.velocity }));
   const origin = gridOrigin(onsets, s.bpm, a.metronomeDownbeat);
   const g = (60 / s.bpm) * (4 / s.grid);
@@ -109,7 +112,7 @@ export function render(a: Analysis, s: RenderSettings): RenderResult {
     const start = t0 + (qs - t0) * q;
     const end = t1 + (qe - t1) * q;
     return {
-      midi: snapPitch(n.pitch - offs[i], key, s.snap) + 12 * s.octave,
+      midi: snapPitch(corr[i], key, s.snap) + 12 * s.octave,
       time: start,
       duration: Math.max(0.05, end - start),
       velocity: n.velocity,
@@ -137,7 +140,7 @@ export function render(a: Analysis, s: RenderSettings): RenderResult {
     n.time = Math.round(n.time * 1000) / 1000;
     n.duration = Math.round(n.duration * 1000) / 1000;
   }
-  const meanOff = offs.reduce((x, y) => x + y, 0) / offs.length;
+  const meanOff = raw.reduce((acc, n, i) => acc + (n.pitch - corr[i]), 0) / raw.length;
   return { notes: out, origin, tuningCents: Math.round(meanOff * 100) };
 }
 

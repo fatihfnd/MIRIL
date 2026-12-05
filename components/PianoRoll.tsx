@@ -40,7 +40,7 @@ function snapMidiToScale(targetMidi: number, allowedChromas: Set<number>): numbe
   let closestOffset = 0;
   let minDistance = 12;
 
-  for (const allowed of allowedChromas) {
+  for (const allowed of Array.from(allowedChromas)) {
     let diff = allowed - chroma;
     if (diff > 6) diff -= 12;
     if (diff < -6) diff += 12;

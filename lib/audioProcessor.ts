@@ -155,7 +155,7 @@ export async function processHumming(
   quantizeStrength: number = 0 // 0 = doğal ritim, 1 = sert ızgara
 ): Promise<ProcessResult> {
   const prepared = await preprocessAudio(rawBuffer);
-  const basicPitch = new BasicPitch('/model/model.json');
+  const basicPitch = new BasicPitch('./model/model.json');
 
   const frames: number[][] = [];
   const onsets: number[][] = [];

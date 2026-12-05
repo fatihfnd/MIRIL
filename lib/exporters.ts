@@ -17,7 +17,7 @@ export function exportToMidi(notes: CleanNote[], bpm: number): Blob {
     });
   });
 
-  return new Blob([midi.toArray()], { type: 'audio/midi' });
+  return new Blob([new Uint8Array(midi.toArray())], { type: 'audio/midi' });
 }
 
 export async function exportToWav(notes: CleanNote[]): Promise<Blob> {

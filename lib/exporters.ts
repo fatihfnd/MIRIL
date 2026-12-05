@@ -3,11 +3,11 @@ import * as Tone from 'tone';
 import type { CleanNote } from './engine';
 import { PIANO_BASE_URL, PIANO_URLS } from './pianoConfig';
 
-/** GarageBand/Logic/DAW için MIDI: tempo + 4/4 ölçü, notalar vuruş (tick) cinsinden. */
-export function exportToMidi(notes: CleanNote[], bpm: number): Blob {
+/** GarageBand/Logic/DAW için MIDI: tempo + ölçü (4/4 veya 3/4), notalar vuruş (tick) cinsinden. */
+export function exportToMidi(notes: CleanNote[], bpm: number, meter: 3 | 4 = 4): Blob {
   const midi = new Midi();
   midi.header.setTempo(bpm);
-  midi.header.timeSignatures.push({ ticks: 0, timeSignature: [4, 4], measures: 0 });
+  midi.header.timeSignatures.push({ ticks: 0, timeSignature: [meter, 4], measures: 0 });
   midi.header.name = 'MIRIL melodi';
   midi.header.update();
   const ppq = midi.header.ppq;

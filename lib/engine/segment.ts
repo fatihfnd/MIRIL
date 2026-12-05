@@ -137,6 +137,11 @@ export function segmentNotes(track: PitchTrack): RawNote[] {
     pitch: pitchOf(s.a, s.b),
   }));
 
+  const rangeOf = (a: number, b: number) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let k = a; k <= b; k++) { lo = Math.min(lo, sm[k]); hi = Math.max(hi, sm[k]); }
+    return hi - lo;
+  };
   // 6) Kısa parçaları (kayma/glide) komşuya kat; aynı perdede bölünenleri birleştir
   const dur = (x: { a: number; b: number }) => (x.b - x.a + 1) * hop;
   let changed = true;
@@ -144,15 +149,17 @@ export function segmentNotes(track: PitchTrack): RawNote[] {
     changed = false;
     for (let i = 0; i < notes.length; i++) {
       const x = notes[i];
-      if (dur(x) >= MIN_NOTE_S) continue;
+      // Kısa ve perdesi oturmamış parça = kayarak geçiş / kaşıklama → nota değil
+      const glide = dur(x) < 0.2 && rangeOf(x.a, x.b) > 0.9;
+      if (dur(x) >= MIN_NOTE_S && !glide) continue;
       const prev = i > 0 && notes[i - 1].b === x.a - 1 ? notes[i - 1] : null;
       const next = i + 1 < notes.length && notes[i + 1].a === x.b + 1 ? notes[i + 1] : null;
       let target: typeof x | null = null;
       if (prev && next) {
         target = Math.abs(prev.pitch - x.pitch) <= Math.abs(next.pitch - x.pitch) ? prev : next;
         // Glide ise genelde hedef notaya aittir
-        if (Math.abs(next.pitch - x.pitch) < 1.5) target = next;
-      } else target = prev ?? next;
+        if (Math.abs(next.pitch - x.pitch) < 1.5 || glide) target = next;
+      } else target = glide ? next : prev ?? next;
       if (target) {
         const keepReason = target === next ? x.reason : target.reason;
         target.a = Math.min(target.a, x.a);

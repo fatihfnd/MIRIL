@@ -1,289 +1,257 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Scale, Note } from 'tonal';
-import { CleanNote } from '@/lib/audioProcessor';
+import type { CleanNote } from '@/lib/engine';
 
 interface PianoRollProps {
   notes: CleanNote[];
   currentTime: number;
-  totalDuration: number;
-  scale: string;
-  scaleLock?: boolean;
+  bpm: number;
+  /** Gamdaki perde sınıfları (0..11) — boşsa gölgelendirme yok */
+  scaleChromas: Set<number>;
+  scaleLock: boolean;
+  /** Ham ses eğrisi: [zaman(sn, MIDI zamanında), ondalıklı perde] */
+  contour?: { t: Float32Array; p: Float32Array };
   onNotesChange: (updated: CleanNote[]) => void;
+  onEditStart?: () => void;
   onPreviewNote?: (midi: number) => void;
 }
 
-interface DragState {
-  index: number;
-  startY: number;
-  initialMidi: number;
-  rowHeight: number;
-  lockedMinMidi: number;
-  lockedMaxMidi: number;
-}
+const PX_PER_SEC = 90;
+const NAMES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
 
-function getAllowedChromas(scaleName: string): Set<number> {
-  const scaleNotes = Scale.get(scaleName).notes;
-  return new Set(
-    scaleNotes
-      .map((n) => Note.chroma(n))
-      .filter((c): c is number => c !== undefined)
-  );
-}
-
-function snapMidiToScale(targetMidi: number, allowedChromas: Set<number>): number {
-  if (allowedChromas.size === 0) return targetMidi;
-  const chroma = ((targetMidi % 12) + 12) % 12;
-  if (allowedChromas.has(chroma)) return targetMidi;
-
-  let closestOffset = 0;
-  let minDistance = 12;
-
-  for (const allowed of Array.from(allowedChromas)) {
-    let diff = allowed - chroma;
-    if (diff > 6) diff -= 12;
-    if (diff < -6) diff += 12;
-    if (Math.abs(diff) < minDistance) {
-      minDistance = Math.abs(diff);
-      closestOffset = diff;
-    }
+function snapToChromas(target: number, chromas: Set<number>) {
+  if (!chromas.size || chromas.has(((target % 12) + 12) % 12)) return target;
+  for (let d = 1; d <= 6; d++) {
+    if (chromas.has((((target + d) % 12) + 12) % 12)) return target + d;
+    if (chromas.has((((target - d) % 12) + 12) % 12)) return target - d;
   }
-
-  return Math.max(21, Math.min(108, targetMidi + closestOffset));
+  return target;
 }
 
 export function PianoRoll({
-  notes,
-  currentTime,
-  totalDuration,
-  scale,
-  scaleLock = true,
-  onNotesChange,
-  onPreviewNote,
+  notes, currentTime, bpm, scaleChromas, scaleLock, contour,
+  onNotesChange, onEditStart, onPreviewNote,
 }: PianoRollProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const dragRef = useRef<DragState | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ index: number; startY: number; initialMidi: number; rowH: number; min: number; max: number } | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [containerW, setContainerW] = useState(360);
 
-  const getPitchBounds = () => {
-    if (dragRef.current) {
-      return {
-        minMidi: dragRef.current.lockedMinMidi,
-        maxMidi: dragRef.current.lockedMaxMidi,
-      };
-    }
-    const midiValues = notes.map((n) => n.midi);
-    const minMidi = midiValues.length ? Math.min(...midiValues) - 2 : 55;
-    const maxMidi = midiValues.length ? Math.max(...midiValues) + 2 : 72;
-    return { minMidi, maxMidi };
-  };
+  const totalDuration = Math.max(
+    2,
+    notes.reduce((m, n) => Math.max(m, n.time + n.duration), 0) + 0.5
+  );
+  const width = Math.max(containerW, totalDuration * PX_PER_SEC);
 
-  const deleteSelected = () => {
-    if (selectedIndex === null) return;
-    onNotesChange(notes.filter((_, idx) => idx !== selectedIndex));
-    setSelectedIndex(null);
+  const bounds = () => {
+    if (dragRef.current) return { min: dragRef.current.min, max: dragRef.current.max };
+    const m = notes.map((n) => n.midi);
+    return m.length ? { min: Math.min(...m) - 3, max: Math.max(...m) + 3 } : { min: 55, max: 72 };
   };
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIndex !== null) {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setContainerW(el.clientWidth));
+    ro.observe(el);
+    setContainerW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
+  // Çalarken oynatma çizgisini görünür tut
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || currentTime <= 0) return;
+    const x = (currentTime / totalDuration) * width;
+    if (x < el.scrollLeft + 40 || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = x - el.clientWidth / 3;
+  }, [currentTime, totalDuration, width]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selected !== null) {
         e.preventDefault();
-        deleteSelected();
+        onEditStart?.();
+        onNotesChange(notes.filter((_, i) => i !== selected));
+        setSelected(null);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedIndex, notes]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected, notes, onNotesChange, onEditStart]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
     const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
-    ctx.scale(dpr, dpr);
-
-    const width = rect.width;
-    const height = rect.height;
+    const height = canvas.clientHeight;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, width, height);
+    const { min, max } = bounds();
+    const range = Math.max(12, max - min + 1);
+    const rowH = height / range;
+    const xOf = (t: number) => (t / totalDuration) * width;
+    const yOf = (m: number) => (max - m) * rowH;
 
-    if (notes.length === 0) return;
-
-    const { minMidi, maxMidi } = getPitchBounds();
-    const pitchRange = Math.max(12, maxMidi - minMidi + 1);
-    const rowHeight = height / pitchRange;
-    const duration = Math.max(totalDuration, 1);
-    const allowedChromas = getAllowedChromas(scale);
-
-    for (let i = 0; i < pitchRange; i++) {
-      const y = i * rowHeight;
-      const rowMidi = maxMidi - i;
-      const isInScale = allowedChromas.has(((rowMidi % 12) + 12) % 12);
-
-      if (scaleLock) {
-        ctx.fillStyle = isInScale ? 'rgba(56, 189, 248, 0.08)' : 'rgba(0, 0, 0, 0.25)';
-      } else {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'transparent';
+    for (let i = 0; i < range; i++) {
+      const m = max - i;
+      const inScale = scaleChromas.has(((m % 12) + 12) % 12);
+      ctx.fillStyle = scaleLock
+        ? inScale ? 'rgba(56,189,248,0.07)' : 'rgba(0,0,0,0.28)'
+        : i % 2 ? 'rgba(255,255,255,0.025)' : 'transparent';
+      ctx.fillRect(0, i * rowH, width, rowH);
+      if (((m % 12) + 12) % 12 === 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.25)';
+        ctx.font = '9px sans-serif';
+        ctx.fillText(`Do${Math.floor(m / 12) - 1}`, 2, i * rowH + rowH - 2);
       }
-      ctx.fillRect(0, y, width, rowHeight);
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    }
+    // Vuruş / ölçü çizgileri
+    const beat = 60 / bpm;
+    for (let b = 0, t = 0; t <= totalDuration; b++, t = b * beat) {
+      const x = xOf(t);
+      const bar = b % 4 === 0;
+      ctx.strokeStyle = bar ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.07)';
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      if (bar) {
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.font = '9px sans-serif';
+        ctx.fillText(String(b / 4 + 1), x + 2, 9);
+      }
+    }
+    notes.forEach((n, i) => {
+      const x = xOf(n.time);
+      const w = Math.max(5, xOf(n.duration) - 2);
+      const y = yOf(n.midi);
+      const active = currentTime > 0 && currentTime >= n.time && currentTime <= n.time + n.duration;
+      ctx.fillStyle = i === selected ? '#facc15' : active ? '#34d399' : '#38bdf8';
+      ctx.beginPath();
+      ctx.roundRect(x, y + 1, w, Math.max(5, rowH - 2), 3);
+      ctx.fill();
+      if (rowH >= 9 && w > 20) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `600 ${Math.max(8, Math.min(10, rowH - 2))}px sans-serif`;
+        ctx.fillText(NAMES[((n.midi % 12) + 12) % 12], x + 3, y + rowH - 2);
+      }
+    });
+    // Ham ses eğrisi (ne mırıldandığın)
+    if (contour) {
+      ctx.strokeStyle = 'rgba(251,191,36,0.8)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i < contour.t.length; i++) {
+        const p = contour.p[i];
+        if (Number.isNaN(p) || contour.t[i] < 0) { pen = false; continue; }
+        const x = xOf(contour.t[i]);
+        const y = yOf(p) + rowH / 2;
+        if (pen) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        pen = true;
+      }
       ctx.stroke();
     }
-
-    for (let t = 0; t < duration; t += 0.5) {
-      const x = (t / duration) * width;
-      ctx.strokeStyle = t % 1 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.04)';
+    if (currentTime > 0) {
+      const x = xOf(currentTime);
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
       ctx.stroke();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, currentTime, selected, scaleChromas, scaleLock, contour, bpm, width, totalDuration]);
 
-    notes.forEach((note, idx) => {
-      const x = (note.time / duration) * width;
-      const w = Math.max(6, (note.duration / duration) * width - 2);
-      const y = (maxMidi - note.midi) * rowHeight;
-
-      const isActive =
-        currentTime >= note.time && currentTime <= note.time + note.duration;
-      const isSelected = idx === selectedIndex;
-
-      if (isSelected) {
-        ctx.fillStyle = '#facc15';
-      } else if (isActive) {
-        ctx.fillStyle = '#34d399';
-      } else {
-        ctx.fillStyle = '#38bdf8';
-      }
-
-      ctx.beginPath();
-      ctx.roundRect(x, y + 1, w, Math.max(6, rowHeight - 2), 3);
-      ctx.fill();
-
-      if (isSelected) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    });
-
-    if (currentTime > 0 && currentTime <= duration) {
-      const playheadX = (currentTime / duration) * width;
-      ctx.strokeStyle = '#f43f5e';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(playheadX, 0);
-      ctx.lineTo(playheadX, height);
-      ctx.stroke();
-    }
-  }, [notes, currentTime, totalDuration, selectedIndex, scale, scaleLock]);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas || notes.length === 0) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const clickY = e.clientY - rect.top;
-
-    const { minMidi, maxMidi } = getPitchBounds();
-    const pitchRange = Math.max(12, maxMidi - minMidi + 1);
-    const rowHeight = rect.height / pitchRange;
-    const duration = Math.max(totalDuration, 1);
-
-    let hitIndex: number | null = null;
+  const hit = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+    const { min, max } = bounds();
+    const range = Math.max(12, max - min + 1);
+    const rowH = rect.height / range;
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
-      const x = (n.time / duration) * rect.width;
-      const w = Math.max(6, (n.duration / duration) * rect.width - 2);
-      const y = (maxMidi - n.midi) * rowHeight;
-      const h = Math.max(6, rowHeight);
+      const x = (n.time / totalDuration) * rect.width;
+      const w = Math.max(5, (n.duration / totalDuration) * rect.width);
+      const y = (max - n.midi) * rowH;
+      if (cx >= x - 3 && cx <= x + w + 3 && cy >= y - 3 && cy <= y + rowH + 3) return { i, cy, rowH, min, max };
+    }
+    return { i: null as number | null, cy, rowH, min, max };
+  };
 
-      if (clickX >= x && clickX <= x + w && clickY >= y && clickY <= y + h) {
-        hitIndex = i;
-        break;
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const h = hit(e);
+    setSelected(h.i);
+    if (h.i === null) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onPreviewNote?.(notes[h.i].midi);
+    dragRef.current = { index: h.i, startY: h.cy, initialMidi: notes[h.i].midi, rowH: h.rowH, min: h.min, max: h.max };
+  };
+
+  const editedRef = useRef(false);
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const shift = Math.round((d.startY - (e.clientY - rect.top)) / d.rowH);
+    const raw = Math.max(21, Math.min(108, d.initialMidi + shift));
+    const next = scaleLock ? snapToChromas(raw, scaleChromas) : raw;
+    if (notes[d.index] && notes[d.index].midi !== next) {
+      if (!editedRef.current) {
+        onEditStart?.(); // geri alma için tek kayıt (sürükleme başına)
+        editedRef.current = true;
       }
-    }
-
-    setSelectedIndex(hitIndex);
-
-    if (hitIndex !== null) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      const targetNote = notes[hitIndex];
-      onPreviewNote?.(targetNote.midi);
-
-      dragRef.current = {
-        index: hitIndex,
-        startY: clickY,
-        initialMidi: targetNote.midi,
-        rowHeight,
-        lockedMinMidi: minMidi,
-        lockedMaxMidi: maxMidi,
-      };
+      onNotesChange(notes.map((n, i) => (i === d.index ? { ...n, midi: next } : n)));
+      onPreviewNote?.(next);
     }
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    const canvas = canvasRef.current;
-    if (!drag || !canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const currentY = e.clientY - rect.top;
-    const deltaY = drag.startY - currentY;
-    const semitoneShift = Math.round(deltaY / drag.rowHeight);
-
-    const rawTargetMidi = Math.max(21, Math.min(108, drag.initialMidi + semitoneShift));
-
-    const nextMidi = scaleLock
-      ? snapMidiToScale(rawTargetMidi, getAllowedChromas(scale))
-      : rawTargetMidi;
-
-    if (notes[drag.index] && notes[drag.index].midi !== nextMidi) {
-      const updated = notes.map((n, idx) =>
-        idx === drag.index ? { ...n, midi: nextMidi } : n
-      );
-      onNotesChange(updated);
-      onPreviewNote?.(nextMidi);
-    }
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (dragRef.current) {
       e.currentTarget.releasePointerCapture(e.pointerId);
       dragRef.current = null;
+      editedRef.current = false;
     }
   };
 
   return (
     <div className="space-y-2">
-      <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        className="w-full h-44 rounded-lg border border-slate-700 block touch-none cursor-pointer"
-      />
+      <div ref={scrollRef} className="overflow-x-auto rounded-lg border border-slate-700">
+        <canvas
+          ref={canvasRef}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+          style={{ width }}
+          className="h-56 block touch-pan-x cursor-pointer"
+        />
+      </div>
       <div className="flex items-center justify-between text-xs text-slate-500">
-        <span>Notaya tıkla ve yukarı/aşağı sürükle</span>
-        {selectedIndex !== null && (
+        <span>
+          <span className="text-amber-400">━</span> mırıldandığın · notayı yukarı/aşağı sürükle
+        </span>
+        {selected !== null && (
           <button
             type="button"
-            onClick={deleteSelected}
+            onClick={() => {
+              onEditStart?.();
+              onNotesChange(notes.filter((_, i) => i !== selected));
+              setSelected(null);
+            }}
             className="text-rose-500 font-semibold hover:underline"
           >
-            Seçili Notayı Sil
+            Notayı sil
           </button>
         )}
       </div>

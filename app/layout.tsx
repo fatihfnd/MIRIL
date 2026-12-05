@@ -11,15 +11,16 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Hum2Studio',
+  title: 'MIRIL',
   description: 'Mırıldanmanı GarageBand ve Suno için temiz melodiye çevir.',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Hum2Studio',
+    title: 'MIRIL',
   },
   icons: {
-    apple: '/icons/icon-192.png',
+    icon: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/icons/icon-192.png`,
+    apple: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/icons/icon-192.png`,
   },
 };
 
